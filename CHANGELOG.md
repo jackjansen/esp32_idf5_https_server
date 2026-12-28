@@ -1,19 +1,13 @@
 # Changelog
 
-## [Unreleased]
+## [v1.2.0](https://github.com/jackjansen/esp32_idf5_https_server/tree/v1.2.0)
 
-- Support for Arduino core 4.0 (ESP-IDF 6, Mbed TLS 4) (#10)
-- The key was used uninitialized while creating a self-signed certificate with ESP-IDF 5 (#10)
-- The server could hang on a request with long headers (#11)
-- Possible crash if the client disconnected while its request was handled (#12)
-- The server could hang if a client didn't send the whole request body; `requestAborted()` tells a handler (#13)
-- Websockets: crash when a client disappeared, pings broke the connection, wrong status when closing (#14)
-- Websockets: the first message was lost if it arrived quickly (#16)
-- An idle keep-alive connection is closed if its place or memory is needed for a new client (#9)
-- Uploads and forms could be corrupted when the body arrived in pieces (#15)
-- A form with a negative or too large `Content-Length` could crash the server
-- A `ResourceNode` with method `HTTPS_METHOD_ANY` handles requests with any method
-- REST-API example: uses ArduinoJson 7 (#8)
+- Support for Arduino core 4.0 (ESP-IDF 6, Mbed TLS 4); cores 2 and 3 still work (#10)
+- No more hangs or crashes on incomplete, malformed or slow requests (#11, #12, #13, #15)
+- Websockets work reliably: lost clients, pings, close status, first message (#14, #16)
+- New clients no longer have to wait for idle keep-alive connections (#9)
+- New: `HTTPRequest::requestAborted()`, and `HTTPS_METHOD_ANY` for a node that handles any method
+- CI builds with Arduino cores 2, 3 and 4 (#8)
 
 ## [v1.1.1](https://github.com/jackjansen/esp32_idf5_https_server/tree/master)
 
