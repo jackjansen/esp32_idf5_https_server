@@ -1,6 +1,12 @@
 #include "HTTPConnection.hpp"
 #include "mbedtls/base64.h"
+#include "mbedtls/version.h"
+// Mbed TLS 4 (ESP-IDF 6, Arduino core 4) has the PSA Crypto API instead of mbedtls_sha1()
+#if MBEDTLS_VERSION_NUMBER >= 0x04000000
+#include "psa/crypto.h"
+#else
 #include "mbedtls/sha1.h"
+#endif
 namespace httpsserver {
 
 HTTPConnection::HTTPConnection(ResourceResolver * resResolver):
@@ -665,7 +671,22 @@ void handleWebsocketHandshake(HTTPRequest * req, HTTPResponse * res) {
 std::string websocketKeyResponseHash(std::string const &key) {
   std::string newKey = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
   uint8_t shaData[HTTPS_SHA1_LENGTH];
+#if MBEDTLS_VERSION_NUMBER >= 0x04000000
+  size_t shaLength = 0;
+  psa_status_t shaRes = psa_hash_compute(
+    PSA_ALG_SHA_1,
+    (const uint8_t*)newKey.data(),
+    newKey.length(),
+    shaData,
+    HTTPS_SHA1_LENGTH,
+    &shaLength
+  );
+  if (shaRes != PSA_SUCCESS) {
+    return std::string();
+  }
+#else
   mbedtls_sha1((uint8_t*)newKey.data(), newKey.length(), shaData);
+#endif
 
   // Get output size required for base64 representation
   size_t b64BufferSize = 0;

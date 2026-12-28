@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Support for Arduino core 4.0 (ESP-IDF 6, Mbed TLS 4) (#10)
+- The key was used uninitialized while creating a self-signed certificate with ESP-IDF 5 (#10)
+
 ## [v1.1.1](https://github.com/jackjansen/esp32_idf5_https_server/tree/master)
 
 - Addressed issues with esp32-arduino-core v3 and esp-idf 5.0
