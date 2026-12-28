@@ -259,7 +259,8 @@ std::string HTTPMultipartBodyParser::getFieldMimeType() {
 }
 
 bool HTTPMultipartBodyParser::endOfField() {
-  return peekBoundary();
+  // Without the second check, a loop reading a field never ends if the body is incomplete
+  return peekBoundary() || endOfBody();
 }
 
 size_t HTTPMultipartBodyParser::read(byte* buffer, size_t bufferSize) {
