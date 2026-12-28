@@ -2,7 +2,7 @@
 
 This repository is a fork of `fhessel/esp32_https_server`. The only reason for its existence is that it seems _fhessel_ currently does not have the time to maintain `esp32_https_server`, and due to changes in the underlying Espressif frameworks such as `ESP_IDF` it has stopped working.
 
-This forked repository has just enough changes so that the library works. It is hoped that it will go away in the future (after a warning period) when `esp32_idf_server` maintainance is picked up again.
+This fork has just enough changes to keep the library working with current versions of the ESP32 Arduino core. I maintain it because [iotsa](https://github.com/cwi-dis/iotsa) needs it, and I would rather not have a separate fork at all. If you maintain another fork, such as [meshtastic/esp32_https_server](https://github.com/meshtastic/esp32_https_server), and any of these changes are useful to you, I'm happy to contribute them, including signing a contributor agreement if you need one. Open an issue here to get in touch.
 
 In the following instructions
 
