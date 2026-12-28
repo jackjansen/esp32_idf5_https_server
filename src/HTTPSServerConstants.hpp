@@ -75,6 +75,9 @@
 #define HTTPS_CONNECTION_TIMEOUT               20000
 #endif
 
+// Method of a ResourceNode that handles requests with any method
+#define HTTPS_METHOD_ANY                       "*"
+
 // Timeout for a request body: give up if the client sends nothing for this long (ms) while
 // the server is waiting for the rest of the body. The server's loop() blocks during that time.
 #ifndef HTTPS_BODY_TIMEOUT
