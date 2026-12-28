@@ -75,6 +75,12 @@
 #define HTTPS_CONNECTION_TIMEOUT               20000
 #endif
 
+// Timeout for a request body: give up if the client sends nothing for this long (ms) while
+// the server is waiting for the rest of the body. The server's loop() blocks during that time.
+#ifndef HTTPS_BODY_TIMEOUT
+#define HTTPS_BODY_TIMEOUT                     5000
+#endif
+
 // Timeout used to wait for shutdown of SSL connection (ms)
 // (time for the client to return notify close flag) - without it, truncation attacks might be possible
 #ifndef HTTPS_SHUTDOWN_TIMEOUT

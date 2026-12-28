@@ -99,7 +99,9 @@ size_t HTTPSConnection::readBytesToBuffer(byte* buffer, size_t length) {
 }
 
 size_t HTTPSConnection::pendingByteCount() {
-  return esp_tls_get_bytes_avail(_ssl);
+  // Negative if the connection has been closed
+  ssize_t available = _ssl ? esp_tls_get_bytes_avail(_ssl) : 0;
+  return available > 0 ? available : 0;
 }
 
 bool HTTPSConnection::canReadData() {

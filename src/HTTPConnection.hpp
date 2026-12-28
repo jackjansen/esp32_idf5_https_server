@@ -117,6 +117,7 @@ private:
   int updateBuffer();
   size_t pendingBufferSize();
 
+  bool isClientGone();
   void signalClientClose();
   void signalRequestError();
   size_t readBuffer(byte* buffer, size_t length);

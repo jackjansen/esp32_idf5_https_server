@@ -14,7 +14,10 @@ HTTPRequest::HTTPRequest(
   _resolvedNode(resolvedNode),
   _method(method),
   _params(params),
-  _requestString(requestString) {
+  _requestString(requestString),
+  _aborted(false),
+  _waiting(false),
+  _waitingSince(0) {
 
   HTTPHeader * contentLength = headers->get("Content-Length");
   if (contentLength == NULL) {
@@ -71,6 +74,22 @@ size_t HTTPRequest::readBytes(byte * buffer, size_t length) {
   size_t bytesRead = 0;
   if (length > 0) {
     bytesRead = _con->readBuffer(buffer, length);
+    if (bytesRead > 0) {
+      _waiting = false;
+    } else if (_contentLengthSet && !_aborted) {
+      // The client still has to send (part of) the body. Callers try again until
+      // requestComplete(), so this is where to give up.
+      if (!_waiting) {
+        _waiting = true;
+        _waitingSince = millis();
+      }
+      if (_con->isClientGone() || millis() - _waitingSince >= HTTPS_BODY_TIMEOUT) {
+        HTTPS_LOGW("Request body incomplete, %u bytes missing", (unsigned int)_remainingContent);
+        _aborted = true;
+      } else {
+        delay(1);
+      }
+    }
   }
 
   if (_contentLengthSet) {
@@ -103,11 +122,15 @@ std::string HTTPRequest::getTag() {
 bool HTTPRequest::requestComplete() {
   if (_contentLengthSet) {
     // If we have a content size, rely on it.
-    return (_remainingContent == 0);
+    return (_remainingContent == 0 || _aborted);
   } else {
     // If there is no more input...
     return (_con->pendingBufferSize() == 0);
   }
+}
+
+bool HTTPRequest::requestAborted() {
+  return _aborted;
 }
 
 /**

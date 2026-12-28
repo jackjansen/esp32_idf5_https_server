@@ -100,6 +100,13 @@ bool HTTPConnection::isClosed() {
 }
 
 /**
+ * Returns true if no more data will arrive. There may still be data in the buffer.
+ */
+bool HTTPConnection::isClientGone() {
+  return isClosed() || _clientState == CSTATE_CLOSED;
+}
+
+/**
  * Returns true, if the connection has been closed due to error
  */
 bool HTTPConnection::isError() {
@@ -521,6 +528,10 @@ void HTTPConnection::loop() {
           if (!req.requestComplete()) {
             HTTPS_LOGW("Callback function did not parse full request body");
             req.discardRequestBody();
+          }
+          if (req.requestAborted()) {
+            // The rest of the body may still arrive. Don't read that as the next request.
+            res.setHeader("Connection", "close");
           }
 
           // Finally, after the handshake is done, we create the WebsocketHandler and change the internal state.
