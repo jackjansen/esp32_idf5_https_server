@@ -57,11 +57,10 @@ bool HTTPMultipartBodyParser::endOfBody() {
 }
 
 void HTTPMultipartBodyParser::fillBuffer(size_t maxLen) {
-  // Fill the buffer with up to maxLen bytes (total length, including
-  // what was already in the buffer), but stop reading ahead once
-  // we have a CR in the buffer (because the upper layers will
-  // stop consuming there anyway, to forestall overrunning
-  // a boundary)
+  // Fill the buffer to maxLen bytes (total length, including what was
+  // already in the buffer), or less only if the body ends before that.
+  // Data may arrive in pieces, so an empty read doesn't mean the end: the
+  // rest of a boundary may still have to arrive.
   char *bufPtr;
   if (peekBuffer == NULL) {
     // Nothing in the buffer. Allocate one of the wanted size
@@ -89,14 +88,10 @@ void HTTPMultipartBodyParser::fillBuffer(size_t maxLen) {
   }
   while(bufPtr < peekBuffer+maxLen) {
     size_t didRead = _request->readChars(bufPtr, peekBuffer+maxLen-bufPtr);
-    if (didRead == 0) {
+    if (didRead == 0 && _request->requestComplete()) {
       break;
     }
     bufPtr += didRead;
-    // We stop buffering once we have a CR in the buffer
-    if (memchr(peekBuffer, '\r', bufPtr-peekBuffer) != NULL) {
-      break;
-    }
   }
   peekBufferSize = bufPtr - peekBuffer;
   if (peekBufferSize == 0) {
@@ -123,6 +118,8 @@ bool HTTPMultipartBodyParser::skipCRLF() {
     fillBuffer(2);
   }
   if (peekBufferSize < 2) {
+    // The body ends here. Drop what is left, or callers would try again forever
+    discardBody();
     return false;
   }
   if (peekBuffer[0] != '\r') {
@@ -166,6 +163,9 @@ bool HTTPMultipartBodyParser::peekBoundary() {
   }
   if (*ptr == '\n') {
     ptr++;
+  }
+  if (peekBufferSize - (ptr - peekBuffer) < boundary.size()) {
+    return false;
   }
   return memcmp(ptr, boundary.c_str(), boundary.size()) == 0;
 }
@@ -259,16 +259,14 @@ std::string HTTPMultipartBodyParser::getFieldMimeType() {
 }
 
 bool HTTPMultipartBodyParser::endOfField() {
+  fillBuffer(MAXLINESIZE);
   // Without the second check, a loop reading a field never ends if the body is incomplete
   return peekBoundary() || endOfBody();
 }
 
 size_t HTTPMultipartBodyParser::read(byte* buffer, size_t bufferSize) {
-  if (peekBoundary()) {
-    return 0;
-  }
-  size_t readSize = std::min(bufferSize, MAXLINESIZE);
-  fillBuffer(readSize);
+  // Always a whole line, also for a small buffer: it has to fit a boundary
+  fillBuffer(MAXLINESIZE);
   if (peekBoundary()) {
     return 0;
   }

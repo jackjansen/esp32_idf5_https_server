@@ -26,7 +26,8 @@ HTTPURLEncodedBodyParser::HTTPURLEncodedBodyParser(HTTPRequest * req):
     size_t toRead = bodyLength;
     while(toRead > 0) {
       size_t didRead = _request->readChars(bodyPtr, toRead);
-      if (didRead == 0) {
+      // Data may arrive in pieces, so an empty read doesn't mean the end
+      if (didRead == 0 && _request->requestComplete()) {
         HTTPS_LOGE("HTTPURLEncodedBodyParser: short read");
         bodyLength = bodyPtr - bodyBuffer;
         break;
