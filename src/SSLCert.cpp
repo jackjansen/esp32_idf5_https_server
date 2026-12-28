@@ -1,5 +1,8 @@
 #include "SSLCert.hpp"
 
+#include <new>
+#include <mbedtls/platform_util.h>
+
 namespace httpsserver {
 
 SSLCert::SSLCert(unsigned char * certData, uint16_t certLength, unsigned char * pkData, uint16_t pkLength):
@@ -52,6 +55,62 @@ void SSLCert::clear() {
 }
 
 #ifndef HTTPS_DISABLE_SELFSIGNING
+
+#if MBEDTLS_VERSION_NUMBER >= 0x04000000
+
+/**
+ * Function to create the key for a self-signed certificate, with the PSA Crypto API.
+ *
+ * Writes private key as DER in certCtx
+ */
+static int gen_key(SSLCert &certCtx, SSLKeySize keySize) {
+    // Harmless if ESP-IDF has already done this during startup
+    if (psa_crypto_init() != PSA_SUCCESS) {
+        return HTTPS_SERVER_ERROR_KEYGEN_RNG;
+    }
+
+    // Generate the key. The public exponent is 65537 by default.
+    psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type( &attributes, PSA_KEY_TYPE_RSA_KEY_PAIR );
+    psa_set_key_bits( &attributes, keySize );
+    psa_set_key_usage_flags( &attributes, PSA_KEY_USAGE_EXPORT );
+    psa_key_id_t key = PSA_KEY_ID_NULL;
+    if (psa_generate_key( &attributes, &key ) != PSA_SUCCESS) {
+        return HTTPS_SERVER_ERROR_KEYGEN_GEN_PK;
+    }
+
+    // Export it to a temporary buffer, on the heap as stack size is quite limited.
+    // The format is DER, RSAPrivateKey (PKCS#1), as mbedtls_pk_write_key_der() writes too.
+    const size_t bufferSize = PSA_EXPORT_KEY_OUTPUT_SIZE(PSA_KEY_TYPE_RSA_KEY_PAIR, keySize);
+    unsigned char * output_buf = new (std::nothrow) unsigned char[bufferSize];
+    if (output_buf == NULL) {
+        psa_destroy_key( key );
+        return HTTPS_SERVER_ERROR_KEY_OUT_OF_MEM;
+    }
+    size_t pkLength = 0;
+    psa_status_t exportRes = psa_export_key( key, output_buf, bufferSize, &pkLength );
+    psa_destroy_key( key );
+    int funcRes = 0;
+    if (exportRes != PSA_SUCCESS) {
+        funcRes = HTTPS_SERVER_ERROR_KEY_WRITE_PK;
+    } else {
+        // Copy the key into a new, fitting space on the heap
+        unsigned char * output_pk = new (std::nothrow) unsigned char[pkLength];
+        if (output_pk == NULL) {
+            funcRes = HTTPS_SERVER_ERROR_KEY_OUT_OF_MEM;
+        } else {
+            memcpy(output_pk, output_buf, pkLength);
+            certCtx.setPK(output_pk, pkLength);
+        }
+    }
+
+    // Don't leave the private key behind in freed memory
+    mbedtls_platform_zeroize( output_buf, bufferSize );
+    delete[] output_buf;
+    return funcRes;
+}
+
+#else // Mbed TLS before 4
 
 /**
  * Function to create the key for a self-signed certificate.
@@ -144,6 +203,8 @@ static int gen_key(SSLCert &certCtx, SSLKeySize keySize) {
     return 0;
 }
 
+#endif // MBEDTLS_VERSION_NUMBER
+
 /**
  * Function to generate the X509 certificate data for a private key
  *
@@ -155,8 +216,10 @@ static int cert_write(SSLCert &certCtx, std::string dn, std::string validityFrom
     int funcRes = 0;
     int stepRes = 0;
 
+#if MBEDTLS_VERSION_NUMBER < 0x04000000
     mbedtls_entropy_context entropy;
     mbedtls_ctr_drbg_context ctr_drbg;
+#endif
     mbedtls_pk_context key;
     mbedtls_x509write_cert crt;
 #if MBEDTLS_VERSION_NUMBER >= 0x03000000
@@ -174,6 +237,15 @@ static int cert_write(SSLCert &certCtx, std::string dn, std::string validityFrom
     char dn_cstr[dn.length()+1];
     strcpy(dn_cstr, dn.c_str());
 
+    // Before any goto that leads to mbedtls_pk_free()
+    mbedtls_pk_init( &key );
+
+#if MBEDTLS_VERSION_NUMBER >= 0x04000000
+    // Mbed TLS uses the random generator of PSA
+    if (psa_crypto_init() != PSA_SUCCESS) {
+        return HTTPS_SERVER_ERROR_CERTGEN_RNG;
+    }
+#else
     // Initialize the entropy source
     mbedtls_entropy_init( &entropy );
 
@@ -184,8 +256,8 @@ static int cert_write(SSLCert &certCtx, std::string dn, std::string validityFrom
         funcRes = HTTPS_SERVER_ERROR_CERTGEN_RNG;
         goto error_after_entropy;
     }
-#if MBEDTLS_VERSION_NUMBER < 0x03040000
-    mbedtls_pk_init( &key );
+#endif
+#if MBEDTLS_VERSION_NUMBER < 0x03040000 || MBEDTLS_VERSION_NUMBER >= 0x04000000
     stepRes = mbedtls_pk_parse_key( &key, certCtx.getPKData(), certCtx.getPKLength(), NULL, 0 );
 #else
     stepRes = mbedtls_pk_parse_key( &key,
@@ -257,7 +329,11 @@ static int cert_write(SSLCert &certCtx, std::string dn, std::string validityFrom
     }
 
     // Write the actual certificate
+#if MBEDTLS_VERSION_NUMBER >= 0x04000000
+    stepRes = mbedtls_x509write_crt_der(&crt, primary_buffer, 4096);
+#else
     stepRes = mbedtls_x509write_crt_der(&crt, primary_buffer, 4096, mbedtls_ctr_drbg_random, &ctr_drbg );
+#endif
     if (stepRes < 0) {
         funcRes = HTTPS_SERVER_ERROR_CERTGEN_WRITE;
         goto error_after_primary_buffer;
@@ -293,9 +369,11 @@ error_after_cert:
 error_after_key:
     mbedtls_pk_free(&key);
 
+#if MBEDTLS_VERSION_NUMBER < 0x04000000
 error_after_entropy:
     mbedtls_ctr_drbg_free( &ctr_drbg );
     mbedtls_entropy_free( &entropy );
+#endif
     return funcRes;
 }
 

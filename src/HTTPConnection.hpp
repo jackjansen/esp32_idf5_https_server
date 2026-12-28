@@ -6,8 +6,6 @@
 
 #include <string>
 #include <mbedtls/base64.h>
-#include <mbedtls/sha1.h>
-#include <sha/sha_parallel_engine.h>
 #include <functional>
 
 // Required for sockets
@@ -49,6 +47,9 @@ public:
   void loop();
   bool isClosed();
   bool isError();
+  bool isIdle();
+  bool isWebsocket();
+  unsigned long idleTime();
 
 protected:
   friend class HTTPRequest;
@@ -59,6 +60,7 @@ protected:
   virtual size_t readBytesToBuffer(byte* buffer, size_t length);
   virtual bool canReadData();
   virtual size_t pendingByteCount();
+  void refreshTimeout();
 
   // Timestamp of the last transmission action
   unsigned long _lastTransmissionTS;
@@ -114,11 +116,11 @@ private:
   void readLine(int lengthLimit);
 
   bool isTimeoutExceeded();
-  void refreshTimeout();
 
   int updateBuffer();
   size_t pendingBufferSize();
 
+  bool isClientGone();
   void signalClientClose();
   void signalRequestError();
   size_t readBuffer(byte* buffer, size_t length);
@@ -150,10 +152,13 @@ private:
   // HTTP properties: Method, Request, Headers
   std::string _httpMethod;
   std::string _httpResource;
-  HTTPHeaders * _httpHeaders;
+  HTTPHeaders _httpHeaders;
 
   // Default headers that are applied to every response
   HTTPHeaders * _defaultHeaders;
+
+  // Has this connection handled a request (and was it kept alive after that)
+  bool _hasHandledRequest;
 
   // Should we use keep alive
   bool _isKeepAlive;

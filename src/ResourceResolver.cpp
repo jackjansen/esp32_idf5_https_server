@@ -85,7 +85,8 @@ void ResourceResolver::resolveNode(const std::string &method, const std::string 
     if (node->_nodeType==nodeType) {
       if (
         // For handler functions, check the method declared with the node
-        (node->_nodeType==HANDLER_CALLBACK && ((ResourceNode*)node)->_method == method) ||
+        (node->_nodeType==HANDLER_CALLBACK &&
+          (((ResourceNode*)node)->_method == method || ((ResourceNode*)node)->_method == HTTPS_METHOD_ANY)) ||
         // For websockets, the specification says that GET is the only choice
         (node->_nodeType==WEBSOCKET && method=="GET")
       ) {

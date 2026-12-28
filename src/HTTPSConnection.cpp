@@ -35,6 +35,8 @@ int HTTPSConnection::initialize(int serverSocketID, esp_tls_cfg_server_t * cfgSr
         _cfg = cfgSrv;
         // Bind SSL to the socket
         if (ESP_OK == esp_tls_get_conn_sockfd(_ssl,&resSocket)) {
+            // The handshake takes a second or more, the client couldn't send anything before
+            refreshTimeout();
             return resSocket;
         } else {
              HTTPS_LOGE("SSL_accept failed. Aborting handshake. FID=%d", resSocket);
@@ -87,15 +89,21 @@ void HTTPSConnection::closeConnection() {
 }
 
 size_t HTTPSConnection::writeBuffer(byte* buffer, size_t length) {
+  // The connection may have been closed while a request handler is still running.
+  // esp_tls doesn't check for that in ESP-IDF 4.4
+  if (!_ssl) return -1;
   return esp_tls_conn_write(_ssl,buffer,length);// SSL_write(_ssl, buffer, length);
 }
 
 size_t HTTPSConnection::readBytesToBuffer(byte* buffer, size_t length) {
+  if (!_ssl) return -1;
   return esp_tls_conn_read(_ssl, buffer, length);
 }
 
 size_t HTTPSConnection::pendingByteCount() {
-  return esp_tls_get_bytes_avail(_ssl);
+  // Negative if the connection has been closed
+  ssize_t available = _ssl ? esp_tls_get_bytes_avail(_ssl) : 0;
+  return available > 0 ? available : 0;
 }
 
 bool HTTPSConnection::canReadData() {

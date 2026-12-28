@@ -57,6 +57,9 @@ protected:
   boolean _running;
   // The server socket
   int _socket;
+  // A client is waiting because there is too little memory, and since when
+  bool _lowMemory;
+  unsigned long _lowMemorySince;
 
   // The server socket address, that our service is bound to
   sockaddr_in _sock_addr;
@@ -69,6 +72,9 @@ protected:
 
   // Helper functions
   virtual int createConnection(int idx);
+  virtual bool hasMemoryForConnection();
+  bool isClientWaiting();
+  int findIdleConnection();
 };
 
 }

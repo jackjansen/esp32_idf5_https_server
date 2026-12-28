@@ -35,7 +35,13 @@ public:
   size_t readChars(char * buffer, size_t length);
   size_t readBytes(byte * buffer, size_t length);
   size_t getContentLength();
+  /**
+   * True if there is nothing more to read. That is also the case if the client went away or
+   * stopped sending before the end of the body, see requestAborted().
+   */
   bool   requestComplete();
+  /** True if the client didn't send the whole body, so what has been read is incomplete */
+  bool   requestAborted();
   void   discardRequestBody();
   ResourceParameters * getParams();
   HTTPHeaders *getHTTPHeaders();
@@ -61,6 +67,12 @@ private:
 
   bool _contentLengthSet;
   size_t _remainingContent;
+
+  // Set once we have given up waiting for the rest of the body
+  bool _aborted;
+  // Are we waiting for the client to send more of the body, and since when
+  bool _waiting;
+  unsigned long _waitingSince;
 };
 
 } /* namespace httpsserver */

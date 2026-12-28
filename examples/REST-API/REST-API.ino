@@ -23,7 +23,7 @@
  *     You may need this before uploading the data
  *     Note: Make sure to select a partition layout that allows for SPIFFS in the
  *     boards menu
- *  4) Have the ArduinoJSON library installed and available. (Tested with Version 5.13.4)
+ *  4) Have the ArduinoJSON library installed and available. (version 7 or later)
  *     You'll find it at:
  *     https://arduinojson.org/
  *
@@ -360,38 +360,26 @@ void handleSPIFFS(HTTPRequest * req, HTTPResponse * res) {
  * {"uptime": 42}
  */
 void handleGetUptime(HTTPRequest * req, HTTPResponse * res) {
-  // Create a buffer of size 1 (pretty simple, we have just one key here)
-  StaticJsonBuffer<JSON_OBJECT_SIZE(1)> jsonBuffer;
-  // Create an object at the root
-  JsonObject& obj = jsonBuffer.createObject();
+  JsonDocument doc;
   // Set the uptime key to the uptime in seconds
-  obj["uptime"] = millis()/1000;
+  doc["uptime"] = millis()/1000;
   // Set the content type of the response
   res->setHeader("Content-Type", "application/json");
   // As HTTPResponse implements the Print interface, this works fine. Just remember
   // to use *, as we only have a pointer to the HTTPResponse here:
-  obj.printTo(*res);
+  serializeJson(doc, *res);
 }
 
 /**
  * This handler will return a JSON array of currently active events for GET /api/events
  */
 void handleGetEvents(HTTPRequest * req, HTTPResponse * res) {
-  // We need to calculate the capacity of the json buffer
-  int activeEvents = 0;
-  for(int i = 0; i < MAX_EVENTS; i++) {
-    if (events[i].active) activeEvents++;
-  }
-
-  // For each active event, we need 1 array element with 4 objects
-  const size_t capacity = JSON_ARRAY_SIZE(activeEvents) + activeEvents * JSON_OBJECT_SIZE(4);
-
-  // DynamicJsonBuffer is created on the heap instead of the stack
-  DynamicJsonBuffer jsonBuffer(capacity);
-  JsonArray& arr = jsonBuffer.createArray();
+  JsonDocument doc;
+  // An array at the root, also if there are no active events
+  JsonArray arr = doc.to<JsonArray>();
   for(int i = 0; i < MAX_EVENTS; i++) {
     if (events[i].active) {
-      JsonObject& eventObj = arr.createNestedObject();
+      JsonObject eventObj = arr.add<JsonObject>();
       eventObj["gpio"] = events[i].gpio;
       eventObj["state"] = events[i].state;
       eventObj["time"] = events[i].time;
@@ -402,13 +390,12 @@ void handleGetEvents(HTTPRequest * req, HTTPResponse * res) {
 
   // Print to response
   res->setHeader("Content-Type", "application/json");
-  arr.printTo(*res);
+  serializeJson(doc, *res);
 }
 
 void handlePostEvent(HTTPRequest * req, HTTPResponse * res) {
-  // We expect an object with 4 elements and add some buffer
-  const size_t capacity = JSON_OBJECT_SIZE(4) + 180;
-  DynamicJsonBuffer jsonBuffer(capacity);
+  // We expect a small object with 3 elements
+  const size_t capacity = 256;
 
   // Create buffer to read request
   char * buffer = new char[capacity + 1];
@@ -432,11 +419,12 @@ void handlePostEvent(HTTPRequest * req, HTTPResponse * res) {
   }
 
   // Parse the object
-  JsonObject& reqObj = jsonBuffer.parseObject(buffer);
+  JsonDocument reqObj;
+  DeserializationError parseError = deserializeJson(reqObj, buffer);
 
   // Check input data types
   bool dataValid = true;
-  if (!reqObj.is<long>("time") || !reqObj.is<int>("gpio") || !reqObj.is<int>("state")) {
+  if (parseError || !reqObj["time"].is<long>() || !reqObj["gpio"].is<int>() || !reqObj["state"].is<int>()) {
     dataValid = false;
   }
 	
@@ -480,13 +468,11 @@ void handlePostEvent(HTTPRequest * req, HTTPResponse * res) {
 
   // Check if we could store the event
   if (eventID>-1) {
-    // Create a buffer for the response
-    StaticJsonBuffer<JSON_OBJECT_SIZE(4)> resBuffer;
+    // Create the response
+    JsonDocument resObj;
 
     // Create an object at the root
-    JsonObject& resObj = resBuffer.createObject();
 
-    // Set the uptime key to the uptime in seconds
     resObj["gpio"] = events[eventID].gpio;
     resObj["state"] = events[eventID].state;
     resObj["time"] = events[eventID].time;
@@ -494,7 +480,7 @@ void handlePostEvent(HTTPRequest * req, HTTPResponse * res) {
 
     // Write the response
     res->setHeader("Content-Type", "application/json");
-    resObj.printTo(*res);
+    serializeJson(resObj, *res);
 
   } else {
     // We could not store the event, no free slot.

@@ -5,9 +5,15 @@
 
 #ifndef HTTPS_DISABLE_SELFSIGNING
 #include <string>
+#include <mbedtls/version.h>
+// Mbed TLS 4 (ESP-IDF 6, Arduino core 4) has the PSA Crypto API instead of these
+#if MBEDTLS_VERSION_NUMBER >= 0x04000000
+#include <psa/crypto.h>
+#else
 #include <mbedtls/rsa.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/ctr_drbg.h>
+#endif
 #include <mbedtls/pk.h>
 #include <mbedtls/x509.h>
 #include <mbedtls/x509_crt.h>

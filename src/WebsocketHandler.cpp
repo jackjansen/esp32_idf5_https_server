@@ -79,6 +79,10 @@ void WebsocketHandler::initialize(ConnectionContext * con) {
 
 void WebsocketHandler::loop() {
   if(read() < 0) {
+    // After a close frame from the client, read() has already called onClose()
+    if (!_receivedClose) {
+      onClose();
+    }
     close();
   }
 }
@@ -144,11 +148,34 @@ int WebsocketHandler::read() {
       break;
     }
 
-    case OPCODE_PING: {
-      break;
-    }
-
+    case OPCODE_PING:
     case OPCODE_PONG: {
+      // The payload (at most 125 bytes) has to be read, or it would be taken for the next frame
+      uint8_t payload[125];
+      if (payloadLen > sizeof(payload) || _con->readBuffer(payload, payloadLen) != payloadLen) {
+        HTTPS_LOGE("Websocket control frame read error");
+        return -1;
+      }
+      if (frame.opCode == OPCODE_PING) {
+        // Answer with the same payload, unmasked
+        if (frame.mask == 1) {
+          for (uint32_t i = 0; i < payloadLen; i++) {
+            payload[i] ^= mask[i % 4];
+          }
+        }
+        WebsocketFrame pong;
+        pong.fin    = 1;
+        pong.rsv1   = 0;
+        pong.rsv2   = 0;
+        pong.rsv3   = 0;
+        pong.opCode = OPCODE_PONG;
+        pong.mask   = 0;
+        pong.len    = payloadLen;
+        _con->writeBuffer((uint8_t *)&pong, sizeof(pong));
+        if (payloadLen > 0) {
+          _con->writeBuffer(payload, payloadLen);
+        }
+      }
       break;
     }
 
@@ -181,7 +208,8 @@ void WebsocketHandler::close(uint16_t status, std::string message) {
   int rc = _con->writeBuffer((uint8_t *)&frame, sizeof(frame));
 
   if (rc > 0) {
-    rc = _con->writeBuffer((byte *) &status, 2);
+    uint16_t netStatus = htons(status); // Convert to network byte order from host byte order
+    rc = _con->writeBuffer((byte *) &netStatus, 2);
   }
 
   if (rc > 0) {

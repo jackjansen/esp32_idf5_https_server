@@ -14,6 +14,8 @@ HTTPServer::HTTPServer(const uint16_t port, const uint8_t maxConnections, const 
 
   // Configure runtime data
   _socket = -1;
+  _lowMemory = false;
+  _lowMemorySince = 0;
   _running = false;
 }
 
@@ -125,37 +127,91 @@ void HTTPServer::loop() {
   }
  
   // Step 2: Check for new connections
-  // This makes only sense if there is space to store the connection
-  if (freeConnectionIdx > -1) {
+  if (!isClientWaiting()) return;
 
-    // We create a file descriptor set to be able to use the select function
-    fd_set sockfds;
-    // Out socket is the only socket in this set
-    FD_ZERO(&sockfds);
-    FD_SET(_socket, &sockfds);
+  // Make room by closing idle connections, the one that has been idle longest first
+  while (freeConnectionIdx < 0 || !hasMemoryForConnection()) {
+    int idleConnectionIdx = findIdleConnection();
+    if (idleConnectionIdx < 0) break;
+    HTTPS_LOGI("Closing an idle connection, another client is waiting");
+    _connections[idleConnectionIdx]->closeConnection();
+    delete _connections[idleConnectionIdx];
+    _connections[idleConnectionIdx] = NULL;
+    freeConnectionIdx = idleConnectionIdx;
+  }
 
-    // We define a "immediate" timeout
-    timeval timeout;
-    timeout.tv_sec  = 0;
-    timeout.tv_usec = 0; // Return immediately, if possible
+  // No room yet: the client waits until another connection is closed
+  if (freeConnectionIdx < 0) return;
+  if (hasMemoryForConnection()) {
+    _lowMemory = false;
+  } else {
+    bool canWait = false;
+    for (int i = 0; i < _maxConnections; i++) {
+      // A websocket may stay open forever, so there is no point in waiting for that
+      if (_connections[i] != NULL && !_connections[i]->isWebsocket()) canWait = true;
+    }
+    if (canWait || !_lowMemory) {
+      _lowMemory = true;
+      _lowMemorySince = millis();
+    }
+    // Memory of a connection that was just closed may take a moment to be available. If that
+    // doesn't help there is nothing to wait for, so just try.
+    if (canWait || millis() - _lowMemorySince < 1000) return;
+    _lowMemory = false;
+  }
 
-    // Wait for input
-    // As by 2017-12-14, it seems that FD_SETSIZE is defined as 0x40, but socket IDs now
-    // start at 0x1000, so we need to use _socket+1 here
-    select(_socket + 1, &sockfds, NULL, NULL, &timeout);
+  int socketIdentifier = createConnection(freeConnectionIdx);
 
-    // There is input
-    if (FD_ISSET(_socket, &sockfds)) {
-      int socketIdentifier = createConnection(freeConnectionIdx);
+  // If initializing did not work, discard the new socket immediately
+  if (socketIdentifier < 0) {
+    delete _connections[freeConnectionIdx];
+    _connections[freeConnectionIdx] = NULL;
+  }
+}
 
-      // If initializing did not work, discard the new socket immediately
-      if (socketIdentifier < 0) {
-        delete _connections[freeConnectionIdx];
-        _connections[freeConnectionIdx] = NULL;
+/**
+ * Returns true if a client is waiting for its connection to be accepted
+ */
+bool HTTPServer::isClientWaiting() {
+  // We create a file descriptor set to be able to use the select function
+  fd_set sockfds;
+  // Out socket is the only socket in this set
+  FD_ZERO(&sockfds);
+  FD_SET(_socket, &sockfds);
+
+  // We define a "immediate" timeout
+  timeval timeout;
+  timeout.tv_sec  = 0;
+  timeout.tv_usec = 0; // Return immediately, if possible
+
+  // Wait for input
+  // As by 2017-12-14, it seems that FD_SETSIZE is defined as 0x40, but socket IDs now
+  // start at 0x1000, so we need to use _socket+1 here
+  select(_socket + 1, &sockfds, NULL, NULL, &timeout);
+
+  return FD_ISSET(_socket, &sockfds);
+}
+
+/**
+ * Returns the index of the connection that has been idle longest, or -1 if none is idle
+ */
+int HTTPServer::findIdleConnection() {
+  int found = -1;
+  for (int i = 0; i < _maxConnections; i++) {
+    if (_connections[i] != NULL && _connections[i]->isIdle()) {
+      if (found < 0 || _connections[i]->idleTime() > _connections[found]->idleTime()) {
+        found = i;
       }
     }
-
   }
+  return found;
+}
+
+/**
+ * A connection without TLS needs little memory, so this is only checked by HTTPSServer
+ */
+bool HTTPServer::hasMemoryForConnection() {
+  return true;
 }
 
 int HTTPServer::createConnection(int idx) {

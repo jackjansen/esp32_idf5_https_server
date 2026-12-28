@@ -1,6 +1,12 @@
 #include "HTTPConnection.hpp"
 #include "mbedtls/base64.h"
+#include "mbedtls/version.h"
+// Mbed TLS 4 (ESP-IDF 6, Arduino core 4) has the PSA Crypto API instead of mbedtls_sha1()
+#if MBEDTLS_VERSION_NUMBER >= 0x04000000
+#include "psa/crypto.h"
+#else
 #include "mbedtls/sha1.h"
+#endif
 namespace httpsserver {
 
 HTTPConnection::HTTPConnection(ResourceResolver * resResolver):
@@ -13,9 +19,9 @@ HTTPConnection::HTTPConnection(ResourceResolver * resResolver):
 
   _connectionState = STATE_UNDEFINED;
   _clientState = CSTATE_UNDEFINED;
-  _httpHeaders = NULL;
   _defaultHeaders = NULL;
   _isKeepAlive = false;
+  _hasHandledRequest = false;
   _lastTransmissionTS = millis();
   _shutdownTS = 0;
   _wsHandler = nullptr;
@@ -41,7 +47,7 @@ int HTTPConnection::initialize(int serverSocketID, HTTPHeaders *defaultHeaders) 
     if (_socket >= 0) {
       HTTPS_LOGI("New connection. Socket FID=%d", _socket);
       _connectionState = STATE_INITIAL;
-      _httpHeaders = new HTTPHeaders();
+      _httpHeaders.clearAll();
       refreshTimeout();
       return _socket;
     }
@@ -95,10 +101,40 @@ bool HTTPConnection::isClosed() {
 }
 
 /**
+ * Returns true if no more data will arrive. There may still be data in the buffer.
+ */
+bool HTTPConnection::isClientGone() {
+  return isClosed() || _clientState == CSTATE_CLOSED;
+}
+
+/**
  * Returns true, if the connection has been closed due to error
  */
 bool HTTPConnection::isError() {
   return (_connectionState == STATE_ERROR);
+}
+
+/**
+ * Returns true if the connection is only being kept open for a next request, so it can be
+ * closed if its place is needed for another client.
+ */
+bool HTTPConnection::isIdle() {
+  return _connectionState == STATE_INITIAL
+    && _bufferProcessed == _bufferUnusedIdx
+    && _parserLine.text.empty()
+    && (_hasHandledRequest || idleTime() >= HTTPS_UNUSED_CONNECTION_IDLE_TIME)
+    && !canReadData();
+}
+
+/**
+ * Returns the time in ms since the last data was received, or the last request was handled
+ */
+unsigned long HTTPConnection::idleTime() {
+  return millis() - _lastTransmissionTS;
+}
+
+bool HTTPConnection::isWebsocket() {
+  return _connectionState == STATE_WEBSOCKET;
 }
 
 bool HTTPConnection::isSecure() {
@@ -132,11 +168,8 @@ void HTTPConnection::closeConnection() {
     _connectionState = STATE_CLOSED;
   }
 
-  if (_httpHeaders != NULL) {
-    HTTPS_LOGD("Free headers");
-    delete _httpHeaders;
-    _httpHeaders = NULL;
-  }
+  // Cleared, not freed: a request handler that is still running has a pointer to them
+  _httpHeaders.clearAll();
 
   if (_wsHandler != nullptr) {
     HTTPS_LOGD("Free WS Handler");
@@ -206,8 +239,14 @@ int HTTPConnection::updateBuffer() {
           return 0;
         } else {
           // An error occured
-          _connectionState = STATE_ERROR;
           HTTPS_LOGE("An receive error occured, FID=%d", _socket);
+          if (_connectionState == STATE_WEBSOCKET) {
+            // loop() is still using the websocket handler, and closing the connection frees it.
+            // Only report that the client is gone, loop() closes the connection.
+            _clientState = CSTATE_CLOSED;
+            return -1;
+          }
+          _connectionState = STATE_ERROR;
           closeConnection();
           return -1;
         }
@@ -287,31 +326,34 @@ void HTTPConnection::raiseError(uint16_t code, std::string reason) {
   closeConnection();
 }
 
+/**
+ * Reads (part of) a line from the receive buffer into _parserLine.text, and sets
+ * _parserLine.parsingFinished once the \r\n at its end has been read.
+ *
+ * All data in the buffer may be used up before the line is complete. Then a next call continues,
+ * also between \r and \n: the \r is kept at the end of the text until the \n has been read.
+ */
 void HTTPConnection::readLine(int lengthLimit) {
+  std::string &text = _parserLine.text;
   while(_bufferProcessed < _bufferUnusedIdx) {
-    char newChar = _receiveBuffer[_bufferProcessed];
+    char newChar = _receiveBuffer[_bufferProcessed++];
 
-    if ( newChar == '\r') {
-      // Look ahead for \n (if not possible, wait for next round
-      if (_bufferProcessed+1 < _bufferUnusedIdx) {
-        if (_receiveBuffer[_bufferProcessed+1] == '\n') {
-          _bufferProcessed += 2;
-          _parserLine.parsingFinished = true;
-          return;
-        } else {
-          // Line has not been terminated by \r\n
-          HTTPS_LOGW("Line without \\r\\n (got only \\r). FID=%d", _socket);
-          raiseError(400, "Bad Request");
-          return;
-        }
+    if (!text.empty() && text.back() == '\r') {
+      if (newChar == '\n') {
+        text.pop_back();
+        _parserLine.parsingFinished = true;
+      } else {
+        // Line has not been terminated by \r\n
+        HTTPS_LOGW("Line without \\r\\n (got only \\r). FID=%d", _socket);
+        raiseError(400, "Bad Request");
       }
-    } else {
-      _parserLine.text += newChar;
-      _bufferProcessed += 1;
+      return;
     }
 
+    text += newChar;
+
     // Check that the max request string size is not exceeded
-    if (_parserLine.text.length() > lengthLimit) {
+    if (newChar != '\r' && text.length() > lengthLimit) {
       HTTPS_LOGW("Header length exceeded. FID=%d", _socket);
       raiseError(431, "Request Header Fields Too Large");
       return;
@@ -409,7 +451,7 @@ void HTTPConnection::loop() {
           } else {
             int idxColon = _parserLine.text.find(':');
             if ( (idxColon != std::string::npos) && (_parserLine.text[idxColon+1]==' ') ) {
-              _httpHeaders->set(new HTTPHeader(
+              _httpHeaders.set(new HTTPHeader(
                   _parserLine.text.substr(0, idxColon),
                   _parserLine.text.substr(idxColon+2)
               ));
@@ -442,7 +484,7 @@ void HTTPConnection::loop() {
           // Check for client's request to keep-alive if we have a handler function.
           if (resolvedResource.getMatchingNode()->_nodeType == HANDLER_CALLBACK) {
             // Did the client set connection:keep-alive?
-            HTTPHeader * connectionHeader = _httpHeaders->get("Connection");
+            HTTPHeader * connectionHeader = _httpHeaders.get("Connection");
             std::string connectionHeaderValue = "";
             if (connectionHeader != NULL) {
               connectionHeaderValue += connectionHeader->_value;
@@ -467,7 +509,7 @@ void HTTPConnection::loop() {
           // Create request context
           HTTPRequest req  = HTTPRequest(
             this,
-            _httpHeaders,
+            &_httpHeaders,
             resolvedResource.getMatchingNode(),
             _httpMethod,
             resolvedResource.getParams(),
@@ -513,17 +555,22 @@ void HTTPConnection::loop() {
           // The callback-function should have read all of the request body.
           // However, if it does not, we need to clear the request body now,
           // because otherwise it would be parsed in the next request.
-          if (!req.requestComplete()) {
+          // Not for a websocket: that has no body, so it would be the client's first message.
+          if (!websocketRequested && !req.requestComplete()) {
             HTTPS_LOGW("Callback function did not parse full request body");
             req.discardRequestBody();
           }
+          if (req.requestAborted()) {
+            // The rest of the body may still arrive. Don't read that as the next request.
+            res.setHeader("Connection", "close");
+          }
 
           // Finally, after the handshake is done, we create the WebsocketHandler and change the internal state.
-          if(websocketRequested) {
+          if(websocketRequested && !isClosed()) {
             _wsHandler = ((WebsocketNode*)resolvedResource.getMatchingNode())->newHandler();
             _wsHandler->initialize(this);  // make websocket with this connection 
             _connectionState = STATE_WEBSOCKET;
-          } else {
+          } else if (!websocketRequested) {
             // Handling the request is done
             HTTPS_LOGD("Handler function done, request complete");
 
@@ -546,13 +593,14 @@ void HTTPConnection::loop() {
                 // If the response could be buffered:
                 res.setHeader("Connection", "keep-alive");
                 res.finalize();
-                if (_clientState != CSTATE_CLOSED) {
+                if (_clientState != CSTATE_CLOSED && !isClosed()) {
                   // Refresh the timeout for the new request
                   refreshTimeout();
                   // Reset headers for the new connection
-                  _httpHeaders->clearAll();
+                  _httpHeaders.clearAll();
                   // Go back to initial state
                   _connectionState = STATE_INITIAL;
+                  _hasHandledRequest = true;
                 }
               }
               // The response could not be buffered or the client has closed:
@@ -577,23 +625,31 @@ void HTTPConnection::loop() {
       break;
     case STATE_WEBSOCKET: // Do handling of the websocket
       refreshTimeout();  // don't timeout websocket connection
-      if(pendingBufferSize() > 0) {
-        HTTPS_LOGD("Calling WS handler, FID=%d", _socket);
-        _wsHandler->loop();
-      }
+      {
+        // If the client is gone, frames that it sent before may still be in the buffer. They are
+        // handled first, one each time.
+        size_t buffered = _bufferUnusedIdx - _bufferProcessed;
+        size_t pending = (_clientState == CSTATE_CLOSED) ? buffered : pendingBufferSize();
+        if(pending > 0) {
+          HTTPS_LOGD("Calling WS handler, FID=%d", _socket);
+          _wsHandler->loop();
+        }
 
-      // If the client closed the connection unexpectedly
-      if (_clientState == CSTATE_CLOSED) {
-        HTTPS_LOGI("WS lost client, calling onClose, FID=%d", _socket);
-        _wsHandler->onClose();
-      }
+        // If the client closed the connection unexpectedly, and there is nothing left to handle
+        size_t left = _bufferUnusedIdx - _bufferProcessed;
+        bool lost = _clientState == CSTATE_CLOSED && (left == 0 || left == buffered);
+        if (lost && !_wsHandler->closed()) {
+          HTTPS_LOGI("WS lost client, calling onClose, FID=%d", _socket);
+          _wsHandler->onClose();
+        }
 
-      // If the handler has terminated the connection, clean up and close the socket too
-      if (_wsHandler->closed() || _clientState == CSTATE_CLOSED) {
-        HTTPS_LOGI("WS closed, freeing Handler, FID=%d", _socket);
-        delete _wsHandler;
-        _wsHandler = nullptr;
-        _connectionState = STATE_CLOSING;
+        // If the handler has terminated the connection, clean up and close the socket too
+        if (_wsHandler->closed() || lost) {
+          HTTPS_LOGI("WS closed, freeing Handler, FID=%d", _socket);
+          delete _wsHandler;
+          _wsHandler = nullptr;
+          _connectionState = STATE_CLOSING;
+        }
       }
       break;
     default:;
@@ -605,11 +661,11 @@ void HTTPConnection::loop() {
 
 bool HTTPConnection::checkWebsocket() {
   if(_httpMethod == "GET" &&
-     !_httpHeaders->getValue("Host").empty() &&
-      _httpHeaders->getValue("Upgrade") == "websocket" &&
-      _httpHeaders->getValue("Connection").find("Upgrade") != std::string::npos &&
-     !_httpHeaders->getValue("Sec-WebSocket-Key").empty() &&
-      _httpHeaders->getValue("Sec-WebSocket-Version") == "13") {
+     !_httpHeaders.getValue("Host").empty() &&
+      _httpHeaders.getValue("Upgrade") == "websocket" &&
+      _httpHeaders.getValue("Connection").find("Upgrade") != std::string::npos &&
+     !_httpHeaders.getValue("Sec-WebSocket-Key").empty() &&
+      _httpHeaders.getValue("Sec-WebSocket-Version") == "13") {
 
       HTTPS_LOGI("Upgrading to WS, FID=%d", _socket);
       return true;
@@ -665,7 +721,22 @@ void handleWebsocketHandshake(HTTPRequest * req, HTTPResponse * res) {
 std::string websocketKeyResponseHash(std::string const &key) {
   std::string newKey = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
   uint8_t shaData[HTTPS_SHA1_LENGTH];
+#if MBEDTLS_VERSION_NUMBER >= 0x04000000
+  size_t shaLength = 0;
+  psa_status_t shaRes = psa_hash_compute(
+    PSA_ALG_SHA_1,
+    (const uint8_t*)newKey.data(),
+    newKey.length(),
+    shaData,
+    HTTPS_SHA1_LENGTH,
+    &shaLength
+  );
+  if (shaRes != PSA_SUCCESS) {
+    return std::string();
+  }
+#else
   mbedtls_sha1((uint8_t*)newKey.data(), newKey.length(), shaData);
+#endif
 
   // Get output size required for base64 representation
   size_t b64BufferSize = 0;
