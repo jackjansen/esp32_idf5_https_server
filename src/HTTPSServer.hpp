@@ -49,6 +49,7 @@ private:
 
   // Helper functions
   virtual int createConnection(int idx);
+  virtual bool hasMemoryForConnection();
 };
 
 } /* namespace httpsserver */

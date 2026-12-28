@@ -21,6 +21,7 @@ HTTPConnection::HTTPConnection(ResourceResolver * resResolver):
   _clientState = CSTATE_UNDEFINED;
   _defaultHeaders = NULL;
   _isKeepAlive = false;
+  _hasHandledRequest = false;
   _lastTransmissionTS = millis();
   _shutdownTS = 0;
   _wsHandler = nullptr;
@@ -111,6 +112,29 @@ bool HTTPConnection::isClientGone() {
  */
 bool HTTPConnection::isError() {
   return (_connectionState == STATE_ERROR);
+}
+
+/**
+ * Returns true if the connection is only being kept open for a next request, so it can be
+ * closed if its place is needed for another client.
+ */
+bool HTTPConnection::isIdle() {
+  return _connectionState == STATE_INITIAL
+    && _bufferProcessed == _bufferUnusedIdx
+    && _parserLine.text.empty()
+    && (_hasHandledRequest || idleTime() >= HTTPS_UNUSED_CONNECTION_IDLE_TIME)
+    && !canReadData();
+}
+
+/**
+ * Returns the time in ms since the last data was received, or the last request was handled
+ */
+unsigned long HTTPConnection::idleTime() {
+  return millis() - _lastTransmissionTS;
+}
+
+bool HTTPConnection::isWebsocket() {
+  return _connectionState == STATE_WEBSOCKET;
 }
 
 bool HTTPConnection::isSecure() {
@@ -576,6 +600,7 @@ void HTTPConnection::loop() {
                   _httpHeaders.clearAll();
                   // Go back to initial state
                   _connectionState = STATE_INITIAL;
+                  _hasHandledRequest = true;
                 }
               }
               // The response could not be buffered or the client has closed:

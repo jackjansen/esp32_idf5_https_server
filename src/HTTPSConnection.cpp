@@ -35,6 +35,8 @@ int HTTPSConnection::initialize(int serverSocketID, esp_tls_cfg_server_t * cfgSr
         _cfg = cfgSrv;
         // Bind SSL to the socket
         if (ESP_OK == esp_tls_get_conn_sockfd(_ssl,&resSocket)) {
+            // The handshake takes a second or more, the client couldn't send anything before
+            refreshTimeout();
             return resSocket;
         } else {
              HTTPS_LOGE("SSL_accept failed. Aborting handshake. FID=%d", resSocket);

@@ -47,6 +47,9 @@ public:
   void loop();
   bool isClosed();
   bool isError();
+  bool isIdle();
+  bool isWebsocket();
+  unsigned long idleTime();
 
 protected:
   friend class HTTPRequest;
@@ -57,6 +60,7 @@ protected:
   virtual size_t readBytesToBuffer(byte* buffer, size_t length);
   virtual bool canReadData();
   virtual size_t pendingByteCount();
+  void refreshTimeout();
 
   // Timestamp of the last transmission action
   unsigned long _lastTransmissionTS;
@@ -112,7 +116,6 @@ private:
   void readLine(int lengthLimit);
 
   bool isTimeoutExceeded();
-  void refreshTimeout();
 
   int updateBuffer();
   size_t pendingBufferSize();
@@ -153,6 +156,9 @@ private:
 
   // Default headers that are applied to every response
   HTTPHeaders * _defaultHeaders;
+
+  // Has this connection handled a request (and was it kept alive after that)
+  bool _hasHandledRequest;
 
   // Should we use keep alive
   bool _isKeepAlive;

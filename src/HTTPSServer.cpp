@@ -49,6 +49,28 @@ void HTTPSServer::teardownSocket() {
 
 }
 
+/**
+ * Returns true if there seems to be enough memory for another TLS connection.
+ *
+ * The amount of free memory doesn't say enough, because it may be in pieces that are too small.
+ * So this allocates what a TLS connection does, in the same order: small blocks for the
+ * certificate and the key, then two buffers for a TLS record.
+ */
+bool HTTPSServer::hasMemoryForConnection() {
+  if (ESP.getFreeHeap() < HTTPS_MIN_FREE_HEAP) return false;
+  const size_t smallCount = 20, smallSize = 500, bufferSize = 17000;
+  void *blocks[smallCount + 2];
+  bool ok = true;
+  for (size_t i = 0; i < smallCount + 2; i++) {
+    blocks[i] = malloc(i < smallCount ? smallSize : bufferSize);
+    if (blocks[i] == NULL) ok = false;
+  }
+  for (size_t i = 0; i < smallCount + 2; i++) {
+    free(blocks[i]);
+  }
+  return ok;
+}
+
 int HTTPSServer::createConnection(int idx) {
   HTTPSConnection * newConnection = new HTTPSConnection(this);
   _connections[idx] = newConnection;

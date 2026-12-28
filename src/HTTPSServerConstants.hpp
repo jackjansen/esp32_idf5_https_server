@@ -75,6 +75,19 @@
 #define HTTPS_CONNECTION_TIMEOUT               20000
 #endif
 
+// If a new client is waiting while all connections are in use, or there is too little memory for
+// another TLS connection, the connection that has been idle longest is closed. A connection is
+// idle between two requests, or if the client sent nothing for this long (ms) after connecting.
+#ifndef HTTPS_UNUSED_CONNECTION_IDLE_TIME
+#define HTTPS_UNUSED_CONNECTION_IDLE_TIME      1000
+#endif
+
+// Free memory (in bytes) needed for another TLS connection: about 42 KB in use, 15 KB more
+// during the handshake
+#ifndef HTTPS_MIN_FREE_HEAP
+#define HTTPS_MIN_FREE_HEAP                    60000
+#endif
+
 // Method of a ResourceNode that handles requests with any method
 #define HTTPS_METHOD_ANY                       "*"
 
