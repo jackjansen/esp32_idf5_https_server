@@ -293,31 +293,34 @@ void HTTPConnection::raiseError(uint16_t code, std::string reason) {
   closeConnection();
 }
 
+/**
+ * Reads (part of) a line from the receive buffer into _parserLine.text, and sets
+ * _parserLine.parsingFinished once the \r\n at its end has been read.
+ *
+ * All data in the buffer may be used up before the line is complete. Then a next call continues,
+ * also between \r and \n: the \r is kept at the end of the text until the \n has been read.
+ */
 void HTTPConnection::readLine(int lengthLimit) {
+  std::string &text = _parserLine.text;
   while(_bufferProcessed < _bufferUnusedIdx) {
-    char newChar = _receiveBuffer[_bufferProcessed];
+    char newChar = _receiveBuffer[_bufferProcessed++];
 
-    if ( newChar == '\r') {
-      // Look ahead for \n (if not possible, wait for next round
-      if (_bufferProcessed+1 < _bufferUnusedIdx) {
-        if (_receiveBuffer[_bufferProcessed+1] == '\n') {
-          _bufferProcessed += 2;
-          _parserLine.parsingFinished = true;
-          return;
-        } else {
-          // Line has not been terminated by \r\n
-          HTTPS_LOGW("Line without \\r\\n (got only \\r). FID=%d", _socket);
-          raiseError(400, "Bad Request");
-          return;
-        }
+    if (!text.empty() && text.back() == '\r') {
+      if (newChar == '\n') {
+        text.pop_back();
+        _parserLine.parsingFinished = true;
+      } else {
+        // Line has not been terminated by \r\n
+        HTTPS_LOGW("Line without \\r\\n (got only \\r). FID=%d", _socket);
+        raiseError(400, "Bad Request");
       }
-    } else {
-      _parserLine.text += newChar;
-      _bufferProcessed += 1;
+      return;
     }
 
+    text += newChar;
+
     // Check that the max request string size is not exceeded
-    if (_parserLine.text.length() > lengthLimit) {
+    if (newChar != '\r' && text.length() > lengthLimit) {
       HTTPS_LOGW("Header length exceeded. FID=%d", _socket);
       raiseError(431, "Request Header Fields Too Large");
       return;
