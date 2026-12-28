@@ -24,7 +24,9 @@ HTTPRequest::HTTPRequest(
     _remainingContent = 0;
     _contentLengthSet = false;
   } else {
-    _remainingContent = parseInt(contentLength->_value);
+    // A negative length would become a huge one, and overflow the buffer of a body parser
+    int32_t length = parseInt(contentLength->_value);
+    _remainingContent = length > 0 ? length : 0;
     _contentLengthSet = true;
   }
 

@@ -79,6 +79,11 @@ bool HTTPURLEncodedBodyParser::nextField() {
   fieldPtr = NULL;
   fieldRemainingLength = 0;
 
+  if (bodyBuffer == NULL) {
+    // There was not enough memory for the body
+    return false;
+  }
+
   char *equalPtr = index(bodyPtr, '=');
   if (equalPtr == NULL) {
     return false;

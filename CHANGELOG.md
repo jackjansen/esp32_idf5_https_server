@@ -9,6 +9,7 @@
 - The server could hang if a client didn't send the whole request body; `requestAborted()` tells a handler (#13)
 - Websockets: crash when a client disappeared, pings broke the connection, wrong status when closing (#14)
 - Uploads and forms could be corrupted when the body arrived in pieces (#15)
+- A form with a negative or too large `Content-Length` could crash the server
 - REST-API example: uses ArduinoJson 7 (#8)
 
 ## [v1.1.1](https://github.com/jackjansen/esp32_idf5_https_server/tree/master)
