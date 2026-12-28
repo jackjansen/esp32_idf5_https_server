@@ -8,6 +8,7 @@
 - Possible crash if the client disconnected while its request was handled (#12)
 - The server could hang if a client didn't send the whole request body; `requestAborted()` tells a handler (#13)
 - Websockets: crash when a client disappeared, pings broke the connection, wrong status when closing (#14)
+- Websockets: the first message was lost if it arrived quickly (#16)
 - Uploads and forms could be corrupted when the body arrived in pieces (#15)
 - A form with a negative or too large `Content-Length` could crash the server
 - A `ResourceNode` with method `HTTPS_METHOD_ANY` handles requests with any method

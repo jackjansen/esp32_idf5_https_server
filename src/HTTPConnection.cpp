@@ -531,7 +531,8 @@ void HTTPConnection::loop() {
           // The callback-function should have read all of the request body.
           // However, if it does not, we need to clear the request body now,
           // because otherwise it would be parsed in the next request.
-          if (!req.requestComplete()) {
+          // Not for a websocket: that has no body, so it would be the client's first message.
+          if (!websocketRequested && !req.requestComplete()) {
             HTTPS_LOGW("Callback function did not parse full request body");
             req.discardRequestBody();
           }
@@ -541,11 +542,11 @@ void HTTPConnection::loop() {
           }
 
           // Finally, after the handshake is done, we create the WebsocketHandler and change the internal state.
-          if(websocketRequested) {
+          if(websocketRequested && !isClosed()) {
             _wsHandler = ((WebsocketNode*)resolvedResource.getMatchingNode())->newHandler();
             _wsHandler->initialize(this);  // make websocket with this connection 
             _connectionState = STATE_WEBSOCKET;
-          } else {
+          } else if (!websocketRequested) {
             // Handling the request is done
             HTTPS_LOGD("Handler function done, request complete");
 
