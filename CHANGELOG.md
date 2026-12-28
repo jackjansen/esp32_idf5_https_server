@@ -7,6 +7,7 @@
 - The server could hang on a request with long headers (#11)
 - Possible crash if the client disconnected while its request was handled (#12)
 - The server could hang if a client didn't send the whole request body; `requestAborted()` tells a handler (#13)
+- Websockets: crash when a client disappeared, pings broke the connection, wrong status when closing (#14)
 - REST-API example: uses ArduinoJson 7 (#8)
 
 ## [v1.1.1](https://github.com/jackjansen/esp32_idf5_https_server/tree/master)

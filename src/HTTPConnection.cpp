@@ -215,8 +215,14 @@ int HTTPConnection::updateBuffer() {
           return 0;
         } else {
           // An error occured
-          _connectionState = STATE_ERROR;
           HTTPS_LOGE("An receive error occured, FID=%d", _socket);
+          if (_connectionState == STATE_WEBSOCKET) {
+            // loop() is still using the websocket handler, and closing the connection frees it.
+            // Only report that the client is gone, loop() closes the connection.
+            _clientState = CSTATE_CLOSED;
+            return -1;
+          }
+          _connectionState = STATE_ERROR;
           closeConnection();
           return -1;
         }
@@ -593,23 +599,31 @@ void HTTPConnection::loop() {
       break;
     case STATE_WEBSOCKET: // Do handling of the websocket
       refreshTimeout();  // don't timeout websocket connection
-      if(pendingBufferSize() > 0) {
-        HTTPS_LOGD("Calling WS handler, FID=%d", _socket);
-        _wsHandler->loop();
-      }
+      {
+        // If the client is gone, frames that it sent before may still be in the buffer. They are
+        // handled first, one each time.
+        size_t buffered = _bufferUnusedIdx - _bufferProcessed;
+        size_t pending = (_clientState == CSTATE_CLOSED) ? buffered : pendingBufferSize();
+        if(pending > 0) {
+          HTTPS_LOGD("Calling WS handler, FID=%d", _socket);
+          _wsHandler->loop();
+        }
 
-      // If the client closed the connection unexpectedly
-      if (_clientState == CSTATE_CLOSED) {
-        HTTPS_LOGI("WS lost client, calling onClose, FID=%d", _socket);
-        _wsHandler->onClose();
-      }
+        // If the client closed the connection unexpectedly, and there is nothing left to handle
+        size_t left = _bufferUnusedIdx - _bufferProcessed;
+        bool lost = _clientState == CSTATE_CLOSED && (left == 0 || left == buffered);
+        if (lost && !_wsHandler->closed()) {
+          HTTPS_LOGI("WS lost client, calling onClose, FID=%d", _socket);
+          _wsHandler->onClose();
+        }
 
-      // If the handler has terminated the connection, clean up and close the socket too
-      if (_wsHandler->closed() || _clientState == CSTATE_CLOSED) {
-        HTTPS_LOGI("WS closed, freeing Handler, FID=%d", _socket);
-        delete _wsHandler;
-        _wsHandler = nullptr;
-        _connectionState = STATE_CLOSING;
+        // If the handler has terminated the connection, clean up and close the socket too
+        if (_wsHandler->closed() || lost) {
+          HTTPS_LOGI("WS closed, freeing Handler, FID=%d", _socket);
+          delete _wsHandler;
+          _wsHandler = nullptr;
+          _connectionState = STATE_CLOSING;
+        }
       }
       break;
     default:;
