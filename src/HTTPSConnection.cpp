@@ -87,10 +87,14 @@ void HTTPSConnection::closeConnection() {
 }
 
 size_t HTTPSConnection::writeBuffer(byte* buffer, size_t length) {
+  // The connection may have been closed while a request handler is still running.
+  // esp_tls doesn't check for that in ESP-IDF 4.4
+  if (!_ssl) return -1;
   return esp_tls_conn_write(_ssl,buffer,length);// SSL_write(_ssl, buffer, length);
 }
 
 size_t HTTPSConnection::readBytesToBuffer(byte* buffer, size_t length) {
+  if (!_ssl) return -1;
   return esp_tls_conn_read(_ssl, buffer, length);
 }
 
