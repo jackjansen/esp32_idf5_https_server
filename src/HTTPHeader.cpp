@@ -1,8 +1,6 @@
 #include "HTTPHeader.hpp"
 
-#include <locale>
-#include <ostream>
-#include <sstream>
+#include <ctype.h>
 
 namespace httpsserver {
 
@@ -21,23 +19,15 @@ std::string HTTPHeader::print() {
 }
 
 std::string normalizeHeaderName(std::string const &name) {
-  std::locale loc;
-  std::stringbuf buf;
-  std::ostream oBuf(&buf);
+  // No std::locale or streams here: they add a lot of code to every program (#17)
+  std::string result(name);
   bool upper = true;
-  std::string::size_type len = name.length();
-  for (std::string::size_type i = 0; i < len; ++i) {
-    if (upper) {
-      oBuf << std::toupper(name[i], loc);
-      upper = false;
-    } else {
-      oBuf << std::tolower(name[i], loc);
-      if (!std::isalnum(name[i], loc)) {
-        upper=true;
-      }
-    }
+  for (char &c : result) {
+    unsigned char original = c;
+    c = upper ? toupper(original) : tolower(original);
+    upper = !upper && !isalnum(original);
   }
-  return buf.str();
+  return result;
 }
 
 } /* namespace httpsserver */

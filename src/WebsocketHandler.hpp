@@ -8,8 +8,6 @@
 #undef min
 #undef max
 
-#include <sstream>
-
 #include "HTTPSServerConstants.hpp"
 #include "ConnectionContext.hpp"
 #include "WebsocketInputStreambuf.hpp"
@@ -66,13 +64,15 @@ public:
   virtual void onMessage(WebsocketInputStreambuf *pWebsocketInputStreambuf);
   virtual void onError(std::string error);
 
-  void close(uint16_t status = CLOSE_NORMAL_CLOSURE, std::string message = "");
+  // The functions HTTPConnection calls are virtual, so that the websocket code is
+  // only linked into programs that have a websocket handler (#17)
+  virtual void close(uint16_t status = CLOSE_NORMAL_CLOSURE, std::string message = "");
   void send(std::string data, uint8_t sendType = SEND_TYPE_BINARY);
   void send(uint8_t *data, uint16_t length, uint8_t sendType = SEND_TYPE_BINARY);
-  bool closed();
+  virtual bool closed();
 
-  void loop();
-  void initialize(ConnectionContext * con);
+  virtual void loop();
+  virtual void initialize(ConnectionContext * con);
 
 private:
   int read();

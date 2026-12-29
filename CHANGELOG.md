@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Programs are up to 190 KB smaller: no more unused C++ stream code, and websocket code only if it is used (#17)
+
 ## [v1.2.0](https://github.com/jackjansen/esp32_idf5_https_server/tree/v1.2.0)
 
 - Support for Arduino core 4.0 (ESP-IDF 6, Mbed TLS 4); cores 2 and 3 still work (#10)
