@@ -1,8 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [v1.2.1](https://github.com/jackjansen/esp32_idf5_https_server/tree/v1.2.1)
 
 - Programs are up to 190 KB smaller: no more unused C++ stream code, and websocket code only if it is used (#17)
+- Sketches that use C++ streams must now include `<sstream>` or `<iostream>` themselves (#17)
 
 ## [v1.2.0](https://github.com/jackjansen/esp32_idf5_https_server/tree/v1.2.0)
 
